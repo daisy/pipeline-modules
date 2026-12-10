@@ -3,7 +3,6 @@ package org.daisy.pipeline.tts;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
-import static java.util.Collections.EMPTY_LIST;
 import static java.util.Collections.singletonList;
 import java.util.Iterator;
 import java.util.List;
@@ -74,10 +73,8 @@ public class TTSRegistryTest {
 		List<Voice> availableVoices = new ArrayList<>(); {
 			availableVoices.add(new Voice("acapela", "claire"));
 		}
-		List<VoiceInfo> voiceInfoFromConfig = EMPTY_LIST;
 		VoiceManager vm = new VoiceManager(
-			singletonList(new SimplifiedProcessor(availableVoices)),
-			voiceInfoFromConfig);
+			singletonList(new SimplifiedProcessor(availableVoices)));
 		Iterator<Voice> vv = vm.findAvailableVoices("acapela", "claire", null, null).iterator();
 		Assert.assertTrue(vv.hasNext());
 		Voice v = vv.next();
@@ -373,6 +370,32 @@ public class TTSRegistryTest {
 	}
 
 	@Test
+	public void strictMode() {
+		List<Voice> availableVoices = new ArrayList<>(); {
+			availableVoices.add(new Voice("vendor", "voice1"));
+			availableVoices.add(new Voice("vendor", "wrongvoice1"));
+			availableVoices.add(new Voice("another-vendor", "wrongvoice2"));
+		}
+		List<VoiceInfo> voiceInfoFromConfig = new ArrayList<VoiceInfo>(); {
+			voiceInfoFromConfig.add(new VoiceInfo("vendor", "voice1", EN, MALE, 10));
+			voiceInfoFromConfig.add(new VoiceInfo("vendor", "wrongvoice1", FR, MALE, 100));
+			voiceInfoFromConfig.add(new VoiceInfo("another-vendor", "wrongvoice2", EN, MALE, 200));
+		}
+		VoiceManager vm = new VoiceManager(
+			singletonList(new SimplifiedProcessor(availableVoices)),
+			voiceInfoFromConfig,
+			false);
+		Iterator<Voice> vv = vm.findAvailableVoices("vendor", null, EN, FEMALE).iterator();
+		Assert.assertFalse(vv.hasNext());
+		vv = vm.findAvailableVoices("vendor", null, EN, MALE).iterator();
+		Assert.assertTrue(vv.hasNext());
+		Voice v = vv.next();
+		Assert.assertTrue(vm.matches(v, "vendor", null, EN, MALE));
+		Assert.assertEquals("voice1", v.getName());
+		Assert.assertFalse(vv.hasNext());
+	}
+
+	@Test
 	public void langVariant() {
 		List<Voice> availableVoices = new ArrayList<>(); {
 			availableVoices.add(new Voice("vendor", "voice-a"));
@@ -643,10 +666,8 @@ public class TTSRegistryTest {
 		List<Voice> availableVoices = new ArrayList<>(); {
 			availableVoices.add(new Voice("vendor", "voice1", EN, Gender.ANY));
 		}
-		List<VoiceInfo> voiceInfoFromConfig = EMPTY_LIST;
 		VoiceManager vm = new VoiceManager(
-			singletonList(new SimplifiedProcessor(availableVoices)),
-			voiceInfoFromConfig);
+			singletonList(new SimplifiedProcessor(availableVoices)));
 		Iterator<Voice> vv = vm.findAvailableVoices(null, null, EN, null).iterator();
 		Assert.assertTrue(vv.hasNext());
 		Voice v = vv.next();
@@ -668,10 +689,8 @@ public class TTSRegistryTest {
 			availableVoices.add(new Voice("vendor", "voice1", EN, MALE));
 			availableVoices.add(new Voice("vendor", "voice2", EN, MALE));
 		}
-		List<VoiceInfo> voiceInfoFromConfig = EMPTY_LIST;
 		VoiceManager vm = new VoiceManager(
-			singletonList(new SimplifiedProcessor(availableVoices)),
-			voiceInfoFromConfig);
+			singletonList(new SimplifiedProcessor(availableVoices)));
 		Iterator<Voice> vv = vm.findAvailableVoices(null, null, EN, null).iterator();
 		Assert.assertTrue(vv.hasNext());
 		Voice v = vv.next();

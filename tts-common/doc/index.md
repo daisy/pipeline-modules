@@ -134,6 +134,12 @@ properties. The following properties are available:
 : Tolerance factor (multiplicator) for TTS timeouts
 : Defaults to "1.0"
 
+`org.daisy.pipeline.tts.fuzzy`
+: Fuzzy voice matching: allow using voices that do not exactly match
+  the requested characteristics and are not configured to do so, and
+  allow falling back to different voices in case of failures
+: Defaults to "true"
+
 ### Acapela
 
 `org.daisy.pipeline.tts.acapela.samplerate`
