@@ -120,7 +120,7 @@
 								</math:math>
 							</p>
 							<p>
-								<div epub:type="pagebreak" title="iv">page iv</div>
+								<div epub:type="pagebreak" title="iv" id="page_iv">page iv</div>
 							</p>
 						</body>
 					</html>
@@ -143,7 +143,7 @@
 							</math:math>
 						</p>
 						<p>
-							<div epub:type="pagebreak" title="iv" id="id_2">page iv</div>
+							<div epub:type="pagebreak" title="iv" id="page_iv">page iv</div>
 						</p>
 					</body>
 				</html>
@@ -156,7 +156,7 @@
 			<x:document type="inline">
 				<d:sentences>
 					<d:sentence id="id_1" recycled="1"/>
-					<d:sentence id="id_2" recycled="1"/>
+					<d:sentence id="page_iv" recycled="1"/>
 				</d:sentences>
 			</x:document>
 		</x:expect>
