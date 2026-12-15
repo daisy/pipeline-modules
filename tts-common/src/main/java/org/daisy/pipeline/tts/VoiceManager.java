@@ -171,7 +171,7 @@ public class VoiceManager {
 			}
 		}
 
-		// voices also match less specific locales (without region tag)
+		// voices also match less specific locales (without region tag) and other regions
 		final float priorityVariantPenalty = 0.1f;
 		List<VoiceInfo> derivedVoiceInfo = new ArrayList<>(); {
 			for (VoiceInfo vi : voiceInfo) {

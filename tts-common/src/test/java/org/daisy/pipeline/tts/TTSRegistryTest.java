@@ -464,6 +464,63 @@ public class TTSRegistryTest {
 		Assert.assertTrue(vm.matches(v, null, null, EN_IN, MALE));
 		Assert.assertEquals("voice-c", v.getName());
 		Assert.assertFalse(vv.hasNext());
+
+		// en-US and en-IN are not matches for "en" when the region info comes from the config
+		vv = vm.findAvailableVoices(null, null, EN, MALE).iterator();
+		Assert.assertTrue(vv.hasNext());
+		v = vv.next();
+		Assert.assertEquals("voice-a", v.getName());
+		Assert.assertFalse(vv.hasNext());
+	}
+
+	@Test
+	public void langVariantPriority2() {
+		// when the locale info comes from the voice providers, the region of a voice does not need
+		// to match the region specified in the text
+		// (the rationale is that we have control over the config but not over the voice providers)
+		List<Voice> availableVoices = new ArrayList<>(); {
+			availableVoices.add(new Voice("vendor", "voice-a", EN, MALE));
+			availableVoices.add(new Voice("vendor", "voice-b", EN_US, MALE));
+			availableVoices.add(new Voice("vendor", "voice-c", EN_IN, MALE));
+		}
+		List<VoiceInfo> voiceInfoFromConfig = new ArrayList<VoiceInfo>(); {
+			voiceInfoFromConfig.add(new VoiceInfo("vendor", "voice-a", EN, MALE, 1));
+			voiceInfoFromConfig.add(new VoiceInfo("vendor", "voice-b", EN_US, MALE, 2));
+			voiceInfoFromConfig.add(new VoiceInfo("vendor", "voice-c", EN_IN, MALE, 0));
+		}
+		VoiceManager vm = new VoiceManager(
+			singletonList(new SimplifiedProcessor(availableVoices)),
+			voiceInfoFromConfig);
+
+		// en-US voice is a match for en-IN in this case, but comes last dispite the higher priority
+		Iterator<Voice> vv = vm.findAvailableVoices(null, null, EN_IN, MALE).iterator();
+		Assert.assertTrue(vv.hasNext());
+		Voice v = vv.next();
+		Assert.assertTrue(vm.matches(v, null, null, EN_IN, MALE));
+		Assert.assertEquals("voice-a", v.getName());
+		Assert.assertTrue(vv.hasNext());
+		v = vv.next();
+		Assert.assertTrue(vm.matches(v, null, null, EN_IN, MALE));
+		Assert.assertEquals("voice-c", v.getName());
+		Assert.assertTrue(vv.hasNext());
+		v = vv.next();
+		Assert.assertTrue(vm.matches(v, null, null, EN_IN, MALE));
+		Assert.assertEquals("voice-b", v.getName());
+		Assert.assertFalse(vv.hasNext());
+
+		// even though region mismatches are allowed, (absence of) region wins from priority when
+		// the text specifies no region
+		vv = vm.findAvailableVoices(null, null, EN, MALE).iterator();
+		Assert.assertTrue(vv.hasNext());
+		v = vv.next();
+		Assert.assertEquals("voice-a", v.getName());
+		Assert.assertTrue(vv.hasNext());
+		v = vv.next();
+		Assert.assertEquals("voice-b", v.getName());
+		Assert.assertTrue(vv.hasNext());
+		v = vv.next();
+		Assert.assertEquals("voice-c", v.getName());
+		Assert.assertFalse(vv.hasNext());
 	}
 
 	@Test
