@@ -57,9 +57,8 @@ public abstract class TTSEngine {
 	}
 
 	/**
-	 * @param provider is the service from which the TTSEngine has been
-	 *            allocated.
-	 * @param params The params object that was passed to {@link TTSService.newEngine}.
+	 * @param provider is the service from which the TTSEngine has been allocated.
+	 * @param params The params object that was passed to {@link TTSService#newEngine}.
 	 */
 	protected TTSEngine(TTSService provider, Map<String,String> params) {
 		mProvider = provider;
