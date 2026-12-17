@@ -258,15 +258,17 @@ public class LiblouisTranslatorJnaImplProvider extends AbstractTransformProvider
 	
 	// HACK!
 	// For now, because the BrailleCode feature is only used in the context of dtbook-to-ebraille to
-	// pass braille code information from LiblouisTranslatorImpl through language tags, we don't
-	// need to parse the codes, but we can rather cache them when they are returned from
-	// LiblouisTranslatorImpl.getBrailleCode().
+	// pass braille code information from LiblouisTranslatorImpl, LiblouisMathMLTransform and MathCAT
+	// through language tags, we don't need to parse the codes, but we can rather cache them in the
+	// respective translators.
 	private final Map<BrailleCode,String> brailleCodeCache = new HashMap<>();
 	
 	private Iterable<LiblouisTranslator> get(BrailleCode code) {
 		String id = brailleCodeCache.get(code);
 		if (id == null)
-			throw new IllegalStateException();
+			// not cached: must mean the braille code came from somewhere else
+			// (LiblouisMathMLTransform or MathCAT)
+			return empty;
 		return Iterables.of(fromId(id));
 	}
 	
@@ -735,7 +737,7 @@ public class LiblouisTranslatorJnaImplProvider extends AbstractTransformProvider
 										// HandleTextTransformNone is a CompoundBrailleTranslator and
 										// CompoundBrailleTranslator puts "text-transform: none" on (already translated)
 										// context segments. We assume that all Liblouis tables correctly handle Unicode
-										// braille. If this is not the case, it is not the end of the words because this
+										// braille. If this is not the case, it is not the end of the world because this
 										// is a context segment.
 										val = style.getProperty("braille-charset");
 										if (val != null) {
@@ -1285,6 +1287,7 @@ public class LiblouisTranslatorJnaImplProvider extends AbstractTransformProvider
 			List<CSSStyledText> result = new ArrayList<>();
 			i = 0;
 			for (CSSStyledText t : styledText) {
+				boolean noTransform = false;
 				// update/add text-transform and braille-charset properties
 				List<PropertyValue> s = null; {
 					if (style[i] == null) {
@@ -1293,7 +1296,9 @@ public class LiblouisTranslatorJnaImplProvider extends AbstractTransformProvider
 						if (table.usesCustomDisplayTable())
 							s.add(BRAILLE_CHARSET_CUSTOM);
 					} else {
-						if (style[i].getProperty("text-transform") != TextTransform.NONE) {
+						if (style[i].getProperty("text-transform") == TextTransform.NONE)
+							noTransform = true;
+						else {
 							style[i].removeProperty("text-transform");
 							if (s == null) s = new ArrayList<>();
 							s.add(TEXT_TRANSFORM_NONE);
@@ -1321,7 +1326,9 @@ public class LiblouisTranslatorJnaImplProvider extends AbstractTransformProvider
 					a = new HashMap<>(a);
 				Locale lang = t.getLanguage();
 				if (lang != null)
-					if (includeBrailleCodeInLanguage)
+					if (noTransform)
+						; // do not change language
+					else if (includeBrailleCodeInLanguage)
 						lang = getBrailleCode().toLanguageTag(lang);
 					else
 						lang = new Locale.Builder().setLocale(lang)
