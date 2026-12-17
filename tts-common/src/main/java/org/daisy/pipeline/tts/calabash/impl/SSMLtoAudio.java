@@ -260,12 +260,12 @@ public class SSMLtoAudio implements FormatSpecifications {
 			                +  ", name: " + preferredVoice.getName() + "}";
 			logEntry.addError(new TTSLog.Error(TTSLog.ErrorCode.AUDIO_MISSING, err));
 			return false;
-		}
-
-		if (!mVoiceManager.matches(preferredVoice, lang, voiceFamily)) {
+		} else if (!mVoiceManager.matches(preferredVoice, lang, voiceFamily))
+			// note that a selected voice may not match exactly even when not in fuzzy mode, notably
+			// when the user has explicitly configured the voice to do so: even though it was
+			// probably intentional, we still issue this warning
 			logEntry.addError(new TTSLog.Error(TTSLog.ErrorCode.UNEXPECTED_VOICE,
 			        "no voice matches exactly with the requested characteristics"));
-		}
 
 		/*
 		 * If a TTS engine has no reserved threads, its sentences are pushed to

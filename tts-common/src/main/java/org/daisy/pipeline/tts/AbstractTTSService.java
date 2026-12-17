@@ -68,7 +68,8 @@ public abstract class AbstractTTSService implements TTSService {
 		return getPropertyAsInt(properties, reservedThreadNum).get();
 	}
 
-	protected static Optional<Integer> getPropertyAsInt(Map<String,String> properties, Property prop) throws SynthesisException {
+	protected static Optional<Integer> getPropertyAsInt(Map<String,String> properties, Property prop)
+			throws SynthesisException {
 		String str = prop.getValue(properties);
 		if (str != null) {
 			try {
@@ -77,6 +78,13 @@ public abstract class AbstractTTSService implements TTSService {
 				throw new SynthesisException(str + " is not a valid a value for property " + prop.getName());
 			}
 		}
+		return Optional.empty();
+	}
+
+	protected static Optional<Boolean> getPropertyAsBoolean(Map<String,String> properties, Property prop) {
+		String str = prop.getValue(properties);
+		if (str != null)
+			return Optional.of("true".equals(str.toLowerCase()) || "1".equals(str));
 		return Optional.empty();
 	}
 }
