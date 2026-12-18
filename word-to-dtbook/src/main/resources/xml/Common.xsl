@@ -17,7 +17,8 @@
 				xmlns:d="org.daisy.pipeline.word_to_dtbook.impl.DaisyClass"
 				xmlns="http://www.daisy.org/z3986/2005/dtbook/"
 				xmlns:pf="http://www.daisy.org/ns/pipeline/functions"
-				exclude-result-prefixes="w pic wp dcterms xsi cp dc a r v dcmitype d xsl m o xs pf">
+				xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+				exclude-result-prefixes="w pic wp dcterms xsi cp dc a r v dcmitype d xsl m o xs pf mc">
 	<xsl:include href="http://www.daisy.org/pipeline/modules/common-utils/library.xsl"/>
 	<!--Parameter citation-->
 	<xsl:param name="Cite_style" as="xs:string" select="d:Citation($myObj)"/>
@@ -41,7 +42,12 @@
 	<xsl:param name="FootnotesStartValue" as="xs:integer" select="1" />
 	<xsl:param name="FootnotesNumberingPrefix" as="xs:string?" select="''"/>
 	<xsl:param name="FootnotesNumberingSuffix" as="xs:string?" select="''"/>
-	<xsl:param name="Language" as="xs:string?" select="''"/>
+	<xsl:param name="mainLanguage" as="xs:string?" select="''"/>
+
+	<xsl:key name="numById" match="w:num" use="@w:numId" />
+	<xsl:key name="abstractNumById" match="w:abstractNum" use="@w:abstractNumId" />
+	<xsl:key name="abstractNumByStyle" match="w:abstractNum" use="w:lvl/w:pStyle/@w:val" />
+	<xsl:key name="styleById" match="w:style" use="@w:styleId" />
 
 
 	<!-- Template for content of front|body|rearmatter -->
@@ -83,8 +89,11 @@
 		</xsl:for-each>
 		<xsl:variable name="ElementCountToConvert" select="count($documentXml//w:body/*)" />
 
-		<!--If first paragraph is not Heading-->
-		<xsl:if test="not($documentXml//w:document/w:body/w:p[1]/w:pPr/w:pStyle[substring(@w:val,1,7)='Heading']) or $matterType='Rearmatter'">
+		<!--If first node is not a paragraph or is not Heading or if we are in rearmatter -->
+		<xsl:if test="(
+				not($documentXml//w:document/w:body/node()[1]/self::w:p) 
+				or not($documentXml//w:document/w:body/w:p[1]/w:pPr/w:pStyle[substring(@w:val,1,7)='Heading'])
+			)or $matterType='Rearmatter'">
 			<!--Calling Template to add level1-->
 			<xsl:call-template name="OpenLevel">
 				<xsl:with-param name="levelValue" select="1"/>
@@ -1047,7 +1056,7 @@
 			</xsl:when>
 
 			<!--checking for images in word2007 version-->
-			<xsl:when test="w:drawing">
+			<xsl:when test="w:drawing | mc:AlternateContent/mc:Choice/w:drawing">
 				<xsl:call-template name="PictureHandler">
 					<xsl:with-param name="imgOpt" select="$imgOptionPara"/>
 					<xsl:with-param name="dpi" select="$dpiPara"/>
@@ -1881,79 +1890,188 @@
 		</xsl:if>
 	</xsl:template>
 
+	<!-- Special template to retrieve a node informations for list processing 
+	  @return d:nodeinfo 
+	    - @d:islistitem whether the node is considered part of a list
+		- @d:ilvl (item level) in the list, default to 0
+		- @d:styleId paragraph style identifier (as declared in the document)
+		- @d:styleName paragraph style name as defined in the styles XML
+		- @d:vanish whether the paragraph is marked as vanished
+		- element(w:num)? the w:num element associated with the paragraph
+		- element(w:abstractNum)? the w:abstractNum element associated with the paragraph
+	-->
+	<xsl:template name="GetListNodeInfo">
+		<xsl:param name="node" as="element()?"/>
+		<xsl:choose>
+			<xsl:when test="not($node)">
+				<xsl:sequence select="()"/>
+			</xsl:when>
+			<xsl:otherwise>
+				<xsl:variable name="pPrStyleVal" select="$node/w:pPr/w:pStyle/@w:val"/>
+				<xsl:variable name="realStyle" select="key('styleById', $pPrStyleVal, $stylesXml)"/>
+
+				<!-- Current item level (ilvl) -->
+				<xsl:variable name="currentilvl" as="xs:integer" select="($node/w:pPr/w:numPr/w:ilvl/@w:val, 0)[1]"/>
+
+				<!--Variable num holds the w:num element which specifies or redirects to the type of numbering in the list-->
+				<xsl:variable name="numElement" as="element(w:num)?">
+					<xsl:if test="$numberingXml">
+						<xsl:sequence select="key('numById', ($node/w:pPr/w:numPr/w:numId/@w:val, $realStyle/w:pPr/w:numPr/w:numId/@w:val)[1], $numberingXml)"/>
+					</xsl:if>
+
+				</xsl:variable>
+				
+				<xsl:variable name="abstractNumElement" as="element(w:abstractNum)?">
+					<xsl:if test="$numberingXml">
+						<xsl:sequence select="(
+							key('abstractNumById', $numElement/w:abstractNumId/@w:val, $numberingXml),
+							key('abstractNumByStyle', $pPrStyleVal, $numberingXml)
+						)[1]"
+						/>
+					</xsl:if>
+				</xsl:variable>
+				<!-- the "list item" test :
+				 Node is not a heading or vanished or a list heading
+				 and (
+				 	Node has an ilvl
+				 	or Node has a numbering scheme
+				 	or Node has an abstract numbering scheme
+				 	or Node has style name starting with "List" 
+				) -->
+				<d:nodeinfo d:islistitem="{
+						not(
+							starts-with($realStyle/w:name/@w:val, 'heading')
+							or exists($node/w:r/w:rPr/w:vanish)
+							or $pPrStyleVal = 'List-HeadingDAISY'
+						) and
+						(
+							exists($node/w:pPr/w:numPr/w:ilvl/@w:val)
+							or starts-with($realStyle/w:name/@w:val, 'List')
+							or exists($numElement)
+							or exists($abstractNumElement)
+						)
+					}"
+					d:ilvl="{$currentilvl}" 
+					d:styleId="{$pPrStyleVal}" 
+					d:styleName="{$realStyle/w:name/@w:val}" 
+					d:vanish="{exists($node/w:r/w:rPr/w:vanish)}"
+				>
+					<xsl:sequence select="$numElement"/>
+					<xsl:sequence select="$abstractNumElement"/>
+				</d:nodeinfo>
+			</xsl:otherwise>
+		</xsl:choose>
+		
+	</xsl:template>
+
 	<xsl:template name="List">
 		<xsl:param name="pagination" as="xs:string" select="''"/>
 		<xsl:param name="listcharStyle" as="xs:boolean"/>
-		<!--variable checkilvl holds level(w:ilvl) value of the List-->
-		<!--NOTE:Use GetCheckLvlInt function that return 0 if node is not exists-->
-		<xsl:variable name="checkilvl" as="xs:integer" select="d:GetCheckLvlInt($myObj,w:pPr/w:numPr/w:ilvl/@w:val)"/>
-		<!--Variable checknumId holds the w:numId value which specifies the type of numbering in the list-->
-		<xsl:variable name="checknumId">
-			<xsl:choose>
-				<xsl:when test="w:pPr/w:numPr/w:numId/@w:val">
-					<xsl:value-of select="w:pPr/w:numPr/w:numId/@w:val" />
-				</xsl:when>
-				<xsl:otherwise>1</xsl:otherwise>
-			</xsl:choose>
+		
+		<xsl:variable name="currentNodeInfo">
+			<xsl:call-template name="GetListNodeInfo">
+				<xsl:with-param name="node" select="current()"/>
+			</xsl:call-template>
+		</xsl:variable>
+		<xsl:variable name="precedingNodeInfo">
+			<xsl:call-template name="GetListNodeInfo">
+				<xsl:with-param name="node" select="preceding-sibling::node()[1]"/>
+			</xsl:call-template>
+		</xsl:variable>
+		<xsl:variable name="followingNodeInfo">
+			<xsl:call-template name="GetListNodeInfo">
+				<xsl:with-param name="node" select="following-sibling::node()[1]"/>
+			</xsl:call-template>
 		</xsl:variable>
 
-		<xsl:variable name="CheckNumId" as="xs:string" select="d:CheckNumID($myObj,$checknumId)"/>
+		<xsl:variable name="currentilvl" as="xs:integer" select="$currentNodeInfo/d:nodeinfo/@d:ilvl"/>
+		<xsl:variable name="numElement" as="element(w:num)?" 
+			select="$currentNodeInfo/d:nodeinfo/w:num"
+		/>
+		<xsl:variable name="abstractNumElement" as="element(w:abstractNum)?"
+			select="$currentNodeInfo/d:nodeinfo/w:abstractNum"
+		/>
+
+		<!-- Note : the abstractNumId is used in code for tracking the counter
+		 	but some list may not have an abstractNumId ("List*" styled paragraph)
+			So we consider '-1' as a special counter key for lists without an abstractNumId
+		-->
+		<xsl:variable name="listCounter" select="($abstractNumElement/@w:abstractNumId, '-1')[1]"/>
+
+		<xsl:variable name="CheckNumId" as="xs:string" select="d:IsNewNumID($myObj,$listCounter)"/>
 		<xsl:if test="$CheckNumId ='True'">
-			<xsl:sequence select="d:sink(d:StartNewListCounter($myObj,$checknumId))"/> <!-- empty -->
+			<xsl:sequence select="d:sink(d:StartNewListCounter($myObj,$listCounter))"/> <!-- empty -->
 		</xsl:if>
 
-		<xsl:if test="string-length(preceding-sibling::node()[1]/w:pPr/w:numPr/w:ilvl/@w:val)=0 or preceding-sibling::w:p[1]/w:pPr/w:rPr/w:vanish" >
-			<xsl:if test="($checkilvl &gt; 0)">
+		<xsl:if test="string-length(preceding-sibling::node()[1]/w:pPr/w:numPr/w:ilvl/@w:val)=0 
+					  or preceding-sibling::w:p[1]/w:pPr/w:rPr/w:vanish" >
+			<xsl:if test="($currentilvl &gt; 0)">
 				<xsl:call-template name="recursive">
-					<xsl:with-param name="rec" select="$checkilvl"/>
+					<xsl:with-param name="rec" select="$currentilvl"/>
 				</xsl:call-template>
-				<xsl:sequence select="d:Increment($myObj,$checkilvl)"/> <!-- empty -->
+				<xsl:sequence select="d:Increment($myObj,$currentilvl)"/> <!-- empty -->
 			</xsl:if>
 		</xsl:if>
 
-		<!-- NP 2026/07/17 : closing special content blocks early (we dot not suppert them yet, the styling system is not really practical as of now
-		 	We might need to replace the content styling by block starting and ending markers for more flexibility in content structuration
-			(like with a blockquote start style and a blockquote end style, same for poems, epigraph etc)
-			But we will need to keep the treatment of the previous style for backward compatibility.
+		<!-- NP 2026/07/17 : closing special content blocks early 
+		    The use of styles for the content blocks is currently limiting the use of some elements like lists within those blocks
+			I'm thinking there is another way using specific text box for those blocks (as it seems it have been thought of
+			in previous version of the addin as some txtbox were supposed to be mapped to that)
+			Maybe we can use some "preformated text box" that would be recognised
+			as the correct content block wrapper
+			(and we could add a "wrap selection in block/unwrap" feature in the addin UI to ease the process)
 		  -->
 		<xsl:call-template name="CloseEndedBlocks"/>
 
 		<!--Checking numbering.xml for the type of List-->
-		<xsl:variable name="numStyle" as="element(w:lvl)?">
-			<xsl:variable name="num" select="$numberingXml//w:numbering/w:num[@w:numId=$checknumId]"/>
+		<xsl:variable name="lvlElement" as="element(w:lvl)?">
 			<xsl:choose>
-				<xsl:when test="$num/w:lvlOverride[@w:ilvl=$checkilvl]/w:lvl">
-					<xsl:sequence select="$num/w:lvlOverride[@w:ilvl=$checkilvl]/w:lvl"/>
+				<xsl:when test="$numElement/w:lvlOverride[@w:ilvl=$currentilvl]/w:lvl">
+					<xsl:sequence select="$numElement/w:lvlOverride[@w:ilvl=$currentilvl]/w:lvl"/>
+				</xsl:when>
+				<xsl:when test="$abstractNumElement/w:lvl[@w:ilvl=$currentilvl]">
+					<xsl:sequence select="$abstractNumElement/w:lvl[@w:ilvl=$currentilvl]"/>
 				</xsl:when>
 				<xsl:otherwise>
-					<xsl:variable name="abstrNum" as="xs:string" select="$num/w:abstractNumId/@w:val"/>
-					<xsl:variable name="abstrNum" select="$numberingXml//w:numbering/w:abstractNum[@w:abstractNumId=$abstrNum]"/>
-					<xsl:sequence select="$abstrNum/w:lvl[@w:ilvl=$checkilvl]"/>
+					<!-- styled list (no num or abstractNumId defined, e.g., "List*" styled paragraph) -->
+					<w:lvl w:ilvl="{$currentilvl}">
+						<w:numFmt w:val="none"/>
+						<w:lvlText w:val="" />
+					</w:lvl>
 				</xsl:otherwise>
 			</xsl:choose>
 		</xsl:variable>
 
 		<xsl:if test="(
-				string-length(preceding-sibling::node()[1]/w:pPr/w:numPr/w:ilvl/@w:val) = 0
-				or (
-					preceding-sibling::node()[1]/w:pPr/w:numPr/w:ilvl/@w:val &lt; $checkilvl
-					and not(preceding-sibling::node()[1]/w:pPr/w:numPr/w:ilvl/@w:val=$checkilvl)
-				) or preceding-sibling::node()[1]/w:pPr/w:pStyle[substring(@w:val,1,7)='Heading']
-				or preceding-sibling::node()[1]/w:pPr/w:rPr/w:vanish
+				$precedingNodeInfo/d:nodeinfo/@d:islistitem = 'false'
+				or $precedingNodeInfo/d:nodeinfo/@d:ilvl &lt; $currentilvl
 			)">
-			<xsl:variable name="type" as="xs:string" select="$numStyle/w:numFmt/@w:val"/>
+			<!-- preceding node is a list of lower level items (= higher in the hierarchy)
+			   => open a new list block -->
+			<xsl:variable name="type" as="xs:string?" select="$lvlElement/w:numFmt/@w:val"/>
 			<!--Checking for Ordered List type-->
 			<xsl:choose>
 				<xsl:when test="$type='decimal'">
-					<xsl:value-of disable-output-escaping="yes" select="concat('&lt;list type=&quot;ol&quot; start=&quot;', d:GetListCounter($myObj,$checkilvl, $checknumId),'&quot;&gt;')"/>
+					<xsl:value-of disable-output-escaping="yes" 
+						select="concat(
+						  '&lt;list type=&quot;ol&quot; start=&quot;', 
+						  d:GetListCounter($myObj,$currentilvl, $listCounter),
+						  '&quot;&gt;'
+						)"
+					/>
 				</xsl:when>
-				<xsl:when test="($type='lowerLetter') or ($type='lowerRoman') or ($type='upperRoman') or ($type='upperLetter')or ($type='decimalZero')">
+				<xsl:when test="($type='lowerLetter') 
+						or ($type='lowerRoman') 
+						or ($type='upperRoman')
+						or ($type='upperLetter')
+						or ($type='decimalZero')"
+				>
 					<xsl:value-of disable-output-escaping="yes" select="'&lt;list type=&quot;pl&quot;&gt;'"/>
 				</xsl:when>
 				<!--Checking for Unordered list and Preformatted List type-->
 				<xsl:when test="$type='bullet'">
 					<xsl:choose>
-						<xsl:when test="$numStyle/w:lvlPicBulletId">
+						<xsl:when test="$lvlElement/w:lvlPicBulletId">
 							<xsl:value-of disable-output-escaping="yes" select="'&lt;list type=&quot;pl&quot;&gt;'"/>
 						</xsl:when>
 						<xsl:otherwise>
@@ -1964,7 +2082,7 @@
 				<xsl:when test="$type='none'">
 					<xsl:value-of disable-output-escaping="yes" select="'&lt;list type=&quot;pl&quot;&gt;'"/>
 				</xsl:when>
-				<!--If in word/numbering.xml,numbering formatis having any style(means no w:numFmt element), we are taking default style as ordered list-->
+				<!-- special case: no numbering format defined -->
 				<xsl:when test="$type=''">
 					<xsl:value-of disable-output-escaping="yes" select="'&lt;list type=&quot;ol&quot;&gt;'"/>
 				</xsl:when>
@@ -1980,30 +2098,30 @@
 
 		<!--Checking the current level with the next level-->
 		<xsl:variable name="PeekLevel" as="xs:integer" select="d:ListPeekLevel($myObj)"/>
-		<xsl:if test="$PeekLevel - $checkilvl &gt; 1">
+		<xsl:if test="$PeekLevel - $currentilvl &gt; 1">
 			<xsl:value-of disable-output-escaping="yes" select="'&lt;/li&gt;'"/>
 			<xsl:call-template name="ComplexListClose">
-				<xsl:with-param name="close" select="$checkilvl"/>
+				<xsl:with-param name="close" select="$currentilvl"/>
 			</xsl:call-template>
 		</xsl:if>
 
 		<!--Closing the List-->
 		<xsl:call-template name="closelist">
-			<xsl:with-param name="close" select="$checkilvl"/>
+			<xsl:with-param name="close" select="$currentilvl"/>
 		</xsl:call-template>
 
-		<xsl:variable name="numFormat" as="xs:string" select="$numStyle/w:numFmt/@w:val"/>
-		<xsl:variable name="lvlText" as="xs:string" select="$numStyle/w:lvlText/@w:val"/>
+		<xsl:variable name="numFormat" as="xs:string?" select="$lvlElement/w:numFmt/@w:val"/>
+		<xsl:variable name="lvlText" as="xs:string?" select="$lvlElement/w:lvlText/@w:val"/>
 
 		<xsl:call-template name="recStart">
-			<xsl:with-param name="numStyle" select="$numStyle"/>
-			<xsl:with-param name="level" select="$checkilvl"/>
+			<xsl:with-param name="lvlElement" select="$lvlElement"/>
+			<xsl:with-param name="level" select="$currentilvl"/>
 		</xsl:call-template>
 
 		<!--Opening the List-->
 		<xsl:call-template name="addlist">
-			<xsl:with-param name="openId" select="$checknumId"/>
-			<xsl:with-param name="openlvl" select="$checkilvl"/>
+			<xsl:with-param name="openId" select="$listCounter"/>
+			<xsl:with-param name="openlvl" select="$currentilvl"/>
 			<xsl:with-param name="pagination" select="$pagination"/>
 			<xsl:with-param name="numFmt" select="$numFormat"/>
 			<xsl:with-param name="lText" select="$lvlText"/>
@@ -2013,10 +2131,9 @@
 		<!--Closing the current List item(li) element when there is no nested list-->
 		<xsl:variable name="LPeekLevel" as="xs:integer" select="d:ListPeekLevel($myObj)"/>
 		<xsl:if test="(
-				$LPeekLevel = $checkilvl
-				and following-sibling::node()[1][w:pPr/w:numPr/w:ilvl/@w:val = $checkilvl]
-				and not(following-sibling::node()[1]/w:pPr/w:pStyle[substring(@w:val,1,7)='Heading'])
-				and not(following-sibling::node()[1]/w:pPr/w:rPr/w:vanish)
+				$LPeekLevel = $currentilvl
+				and $followingNodeInfo/d:nodeinfo/@d:islistitem = 'true' 
+				and $followingNodeInfo/d:nodeinfo/@d:ilvl = $currentilvl
 			)">
 			<xsl:value-of disable-output-escaping="yes" select="'&lt;/li&gt;'"/>
 		</xsl:if>
@@ -2026,12 +2143,7 @@
 			<xsl:with-param name="pagination" select="$pagination"/>
 		</xsl:call-template>
 
-		<!--Closing all the nested Lists-->
-		<xsl:if test="(
-				count(following-sibling::node()[1][w:pPr/w:numPr/w:ilvl/@w:val])=0
-				or following-sibling::w:p[1]/w:pPr/w:pStyle[substring(@w:val,1,7)='Heading']
-				or (following-sibling::w:p[1]/w:pPr/w:rPr/w:vanish)
-			)">
+		<xsl:if test="$followingNodeInfo/d:nodeinfo/@d:islistitem = 'false' or not(following-sibling::*)">
 			<xsl:call-template name="CloseLastlist">
 				<xsl:with-param name="close" select="0"/>
 				<xsl:with-param name="pagination" select="$pagination"/>
@@ -2055,6 +2167,45 @@
 		<xsl:param name="imgOptionStyle" as="xs:string" select="''"/>
 		<xsl:param name="dpiStyle" as="xs:float?"/>
 		<xsl:param name="characterStyle" as="xs:boolean"/>
+
+		<xsl:variable name="currentNodeInfo">
+			<xsl:call-template name="GetListNodeInfo">
+				<xsl:with-param name="node" select="current()"/>
+			</xsl:call-template>
+		</xsl:variable>
+
+		<xsl:variable name="numElement" as="element(w:num)?" 
+			select="$currentNodeInfo/d:nodeinfo/w:num"
+		/>
+		<xsl:variable name="abstractNumElement" as="element(w:abstractNum)?"
+			select="$currentNodeInfo/d:nodeinfo/w:abstractNum"
+		/>
+		<xsl:variable name="currentilvl" as="xs:integer?" select="$currentNodeInfo/d:nodeinfo/@d:ilvl"/>
+
+		<!-- Note : the abstractNumId is used in code for tracking the counter
+		 	but some list may not have an abstractNumId ("List*" styled paragraph)
+		-->
+		<xsl:variable name="listCounter" select="($abstractNumElement/@w:abstractNumId, '-1')[1]"/>
+
+		<xsl:variable name="lvlElement" as="element(w:lvl)?">
+			<xsl:choose>
+				<xsl:when test="$numElement/w:lvlOverride[@w:ilvl=$currentilvl]/w:lvl">
+					<xsl:sequence select="$numElement/w:lvlOverride[@w:ilvl=$currentilvl]/w:lvl"/>
+				</xsl:when>
+				<xsl:when test="$abstractNumElement/w:lvl[@w:ilvl=$currentilvl]">
+					<xsl:sequence select="$abstractNumElement/w:lvl[@w:ilvl=$currentilvl]"/>
+				</xsl:when>
+				<xsl:when test="$currentNodeInfo/d:nodeinfo/@d:islistitem = 'true' and $currentilvl">
+					<!-- styled list (no abstractNumId defined, e.g., "List*" styled paragraph) -->
+					<w:lvl w:ilvl="{$currentilvl}">
+						<w:numFmt w:val="none"/>
+						<w:lvlText w:val="" />
+					</w:lvl>
+				</xsl:when>
+			</xsl:choose>
+		</xsl:variable>
+
+
 		<xsl:choose>
 			<!-- TOC starting paragraphe -->
 			<xsl:when test="(
@@ -2277,23 +2428,23 @@
 							</xsl:call-template>
 							<xsl:text disable-output-escaping="yes">&lt;/hd&gt;</xsl:text>
 						</xsl:variable>
-						<xsl:variable name="tempListHeading" as="xs:string" select="string-join(tempListHeading,'')"/>
+						<xsl:variable name="tempListHeading" as="xs:string" select="string-join($tempListHeading,'')"/>
 						<xsl:sequence select="d:sink(d:PushListHeading($myObj,$tempListHeading))"/> <!-- empty -->
 						<xsl:sequence select="d:sink(d:SetListHeadingFlag($myObj))"/> <!-- empty -->
 					</xsl:when>
 					<!--calling list template for implementing lists-->
 					<xsl:when test="(w:pPr/w:rPr/w:vanish) and (w:pPr/w:numPr/w:ilvl) and (w:pPr/w:numPr/w:numId)">
-						<xsl:variable name="checkCounter" as="xs:string" select="d:IsList($myObj,w:pPr/w:numPr/w:numId/@w:val)"/>
+						<xsl:variable name="checkCounter" as="xs:string" select="d:IsList($myObj,$listCounter)"/>
 						<xsl:choose>
 							<xsl:when test="$checkCounter='ListTrue'">
-								<xsl:sequence select="d:IncrementListCounters($myObj,w:pPr/w:numPr/w:ilvl/@w:val,w:pPr/w:numPr/w:numId/@w:val)"/> <!-- empty -->
+								<xsl:sequence select="d:IncrementListCounters($myObj,$currentilvl,$listCounter)"/> <!-- empty -->
 							</xsl:when>
 							<xsl:otherwise>
 								<!--variable checkilvl holds level(w:ilvl) value of the List-->
 								<!--NOTE:Use GetCheckLvlInt function that return 0 if node is not exists-->
 								<xsl:variable name="checkilvl" as="xs:integer" select="d:GetCheckLvlInt($myObj,w:pPr/w:numPr/w:ilvl/@w:val)"/>
-								<!--Variable checknumId holds the w:numId value which specifies the type of numbering in the list-->
-								<xsl:variable name="checknumId" as="xs:string" select="w:pPr/w:numPr/w:numId/@w:val"/>
+								<!--Variable checknumId holds the list counter identifier for the current list-->
+								<xsl:variable name="checknumId" as="xs:string" select="$listCounter"/>
 								<xsl:variable name="val" as="xs:string" select="$numberingXml//w:numbering/w:num[@w:numId=$checknumId]/w:abstractNumId/@w:val"/>
 								<xsl:variable name="lStartOverride" as="xs:string" select="$numberingXml//w:numbering/w:num[@w:numId=$checknumId]/w:lvlOverride[@w:ilvl=$checkilvl]/w:startOverride/@w:val"/>
 								<xsl:variable name="lStart" as="xs:string" select="$numberingXml//w:numbering/w:abstractNum[@w:abstractNumId=$val]/w:lvl[@w:ilvl=$checkilvl]/w:start/@w:val"/>
@@ -2355,10 +2506,8 @@
 						</xsl:choose>
 					</xsl:when>
 
-					<xsl:when test="(
-							(w:pPr/w:numPr/w:ilvl) 
-							and (w:pPr/w:numPr/w:numId) 
-							and not(w:pPr/w:rPr/w:vanish)
+					<xsl:when test="( 
+							$currentNodeInfo/d:nodeinfo/@d:islistitem = 'true'
 						) and not(
 							w:pPr/w:pStyle[
 								substring(@w:val,1,7)='Heading' 
@@ -2868,12 +3017,31 @@
 					</xsl:call-template>
 					<!-- <xsl:value-of disable-output-escaping="yes" select="concat('&lt;prodnote render=&quot;optional&quot; xml:lang=&quot;',$lang,'&quot;&gt;')"/> -->
 				</xsl:if>
-
-				<xsl:call-template name="Paracharacterstyle">
-					<xsl:with-param name="characterStyle" select="$characterparaStyle"/>
-					<xsl:with-param name="txt" select="$txt"/>
-					<xsl:with-param name="flag" select="'1'"/>
-				</xsl:call-template>
+				<!-- NP 2024/06/14 change language handling -->
+				<p>
+					<xsl:if test="not($lang=$documentLanguages/*:lang[1]/@*:val)">
+						<xsl:attribute name="xml:lang">
+							<xsl:value-of select="$lang"/>
+						</xsl:attribute>
+					</xsl:if>
+					<xsl:call-template name="ParaHandler">
+						<xsl:with-param name="flag" select="'0'"/>
+						<xsl:with-param name="acceptRevisions" select="$acceptRevisions"/>
+						<xsl:with-param name="version" select="$version"/>
+						<xsl:with-param name="flagNote" select="$flagNote"/>
+						<xsl:with-param name="checkid" select="$checkid"/>
+						<xsl:with-param name="pagination" select="$pagination"/>
+						<xsl:with-param name="mastersubpara" select="$masterparastyle"/>
+						<xsl:with-param name="imgOptionPara" select="$imgOptionPara"/>
+						<xsl:with-param name="dpiPara" select="$dpiPara"/>
+						<xsl:with-param name="txt" select="$txt"/>
+						<xsl:with-param name="charparahandlerStyle" select="$characterparaStyle"/>
+						<xsl:with-param name="sOperators" select="$sOperators"/>
+						<xsl:with-param name="sMinuses" select="$sMinuses"/>
+						<xsl:with-param name="sNumbers" select="$sNumbers"/>
+						<xsl:with-param name="sZeros" select="$sZeros"/>
+					</xsl:call-template>
+				</p>
 				<xsl:if test="not(following-sibling::w:p)">
 					<xsl:call-template name="CloseNode">
 						<xsl:with-param name="qname" select="'prodnote'"/>
@@ -2905,12 +3073,31 @@
 						<xsl:with-param name="attributes" select="$attributes" />
 					</xsl:call-template>
 				</xsl:if>
-
-				<xsl:call-template name="Paracharacterstyle">
-					<xsl:with-param name="characterStyle" select="$characterparaStyle"/>
-					<xsl:with-param name="txt" select="$txt"/>
-					<xsl:with-param name="flag" select="'1'"/>
-				</xsl:call-template>
+				<!-- NP 2024/06/14 change language handling -->
+				<p>
+					<xsl:if test="not($lang=$documentLanguages/*:lang[1]/@*:val)">
+						<xsl:attribute name="xml:lang">
+							<xsl:value-of select="$lang"/>
+						</xsl:attribute>
+					</xsl:if>
+					<xsl:call-template name="ParaHandler">
+						<xsl:with-param name="flag" select="'0'"/>
+						<xsl:with-param name="acceptRevisions" select="$acceptRevisions"/>
+						<xsl:with-param name="version" select="$version"/>
+						<xsl:with-param name="flagNote" select="$flagNote"/>
+						<xsl:with-param name="checkid" select="$checkid"/>
+						<xsl:with-param name="pagination" select="$pagination"/>
+						<xsl:with-param name="mastersubpara" select="$masterparastyle"/>
+						<xsl:with-param name="imgOptionPara" select="$imgOptionPara"/>
+						<xsl:with-param name="dpiPara" select="$dpiPara"/>
+						<xsl:with-param name="txt" select="$txt"/>
+						<xsl:with-param name="charparahandlerStyle" select="$characterparaStyle"/>
+						<xsl:with-param name="sOperators" select="$sOperators"/>
+						<xsl:with-param name="sMinuses" select="$sMinuses"/>
+						<xsl:with-param name="sNumbers" select="$sNumbers"/>
+						<xsl:with-param name="sZeros" select="$sZeros"/>
+					</xsl:call-template>
+				</p>
 				<xsl:if test="not(following-sibling::w:p)">
 					<xsl:call-template name="CloseNode">
 						<xsl:with-param name="qname" select="'prodnote'"/>
@@ -2977,22 +3164,29 @@
 							</xsl:call-template>
 						</xsl:when>
 						<xsl:otherwise>
-							<xsl:variable name="paragraphLanguage">
-								<xsl:call-template name="GetParagraphLanguage">
-									<xsl:with-param name="paragraphNode" select="."/>
-								</xsl:call-template>
-							</xsl:variable>
 							<!-- NP 2024/06/14 change language handling -->
 							<p>
-								<xsl:if test="not($paragraphLanguage=$documentLanguages/*:lang[1]/@*:val)">
+								<xsl:if test="not($lang=$documentLanguages/*:lang[1]/@*:val)">
 									<xsl:attribute name="xml:lang">
-										<xsl:value-of select="$paragraphLanguage"/>
+										<xsl:value-of select="$lang"/>
 									</xsl:attribute>
 								</xsl:if>
-								<xsl:call-template name="Paracharacterstyle">
-									<xsl:with-param name="characterStyle" select="$characterparaStyle"/>
-									<xsl:with-param name="txt" select="$txt"/>
+								<xsl:call-template name="ParaHandler">
 									<xsl:with-param name="flag" select="'0'"/>
+									<xsl:with-param name="acceptRevisions" select="$acceptRevisions"/>
+									<xsl:with-param name="version" select="$version"/>
+									<xsl:with-param name="flagNote" select="$flagNote"/>
+									<xsl:with-param name="checkid" select="$checkid"/>
+									<xsl:with-param name="pagination" select="$pagination"/>
+									<xsl:with-param name="mastersubpara" select="$masterparastyle"/>
+									<xsl:with-param name="imgOptionPara" select="$imgOptionPara"/>
+									<xsl:with-param name="dpiPara" select="$dpiPara"/>
+									<xsl:with-param name="txt" select="$txt"/>
+									<xsl:with-param name="charparahandlerStyle" select="$characterparaStyle"/>
+									<xsl:with-param name="sOperators" select="$sOperators"/>
+									<xsl:with-param name="sMinuses" select="$sMinuses"/>
+									<xsl:with-param name="sNumbers" select="$sNumbers"/>
+									<xsl:with-param name="sZeros" select="$sZeros"/>
 								</xsl:call-template>
 							</p>
 							<!-- <xsl:call-template name="Paracharacterstyle">
@@ -3167,11 +3361,31 @@
 							</author>
 						</xsl:when>
 						<xsl:otherwise>
-							<xsl:call-template name="Paracharacterstyle">
-								<xsl:with-param name="characterStyle" select="$characterparaStyle"/>
-								<xsl:with-param name="txt" select="$txt"/>
-								<xsl:with-param name="flag" select="'1'"/>
-							</xsl:call-template>
+							<!-- NP 2024/06/14 change language handling -->
+							<p>
+								<xsl:if test="not($lang=$documentLanguages/*:lang[1]/@*:val)">
+									<xsl:attribute name="xml:lang">
+										<xsl:value-of select="$lang"/>
+									</xsl:attribute>
+								</xsl:if>
+								<xsl:call-template name="ParaHandler">
+									<xsl:with-param name="flag" select="'0'"/>
+									<xsl:with-param name="acceptRevisions" select="$acceptRevisions"/>
+									<xsl:with-param name="version" select="$version"/>
+									<xsl:with-param name="flagNote" select="$flagNote"/>
+									<xsl:with-param name="checkid" select="$checkid"/>
+									<xsl:with-param name="pagination" select="$pagination"/>
+									<xsl:with-param name="mastersubpara" select="$masterparastyle"/>
+									<xsl:with-param name="imgOptionPara" select="$imgOptionPara"/>
+									<xsl:with-param name="dpiPara" select="$dpiPara"/>
+									<xsl:with-param name="txt" select="$txt"/>
+									<xsl:with-param name="charparahandlerStyle" select="$characterparaStyle"/>
+									<xsl:with-param name="sOperators" select="$sOperators"/>
+									<xsl:with-param name="sMinuses" select="$sMinuses"/>
+									<xsl:with-param name="sNumbers" select="$sNumbers"/>
+									<xsl:with-param name="sZeros" select="$sZeros"/>
+								</xsl:call-template>
+							</p>
 						</xsl:otherwise>
 				</xsl:choose>
 				<xsl:if test="not(following-sibling::w:p)">
@@ -3218,22 +3432,29 @@
 						</hd>
 					</xsl:when>
 					<xsl:otherwise>
-						<xsl:variable name="paragraphLanguage">
-							<xsl:call-template name="GetParagraphLanguage">
-								<xsl:with-param name="paragraphNode" select="."/>
-							</xsl:call-template>
-						</xsl:variable>
 						<!-- NP 2024/06/14 change language handling -->
 						<p>
-							<xsl:if test="not($paragraphLanguage=$documentLanguages/*:lang[1]/@*:val)">
+							<xsl:if test="not($lang=$documentLanguages/*:lang[1]/@*:val)">
 								<xsl:attribute name="xml:lang">
-									<xsl:value-of select="$paragraphLanguage"/>
+									<xsl:value-of select="$lang"/>
 								</xsl:attribute>
 							</xsl:if>
-							<xsl:call-template name="Paracharacterstyle">
-								<xsl:with-param name="characterStyle" select="$characterparaStyle"/>
-								<xsl:with-param name="txt" select="$txt"/>
+							<xsl:call-template name="ParaHandler">
 								<xsl:with-param name="flag" select="'0'"/>
+								<xsl:with-param name="acceptRevisions" select="$acceptRevisions"/>
+								<xsl:with-param name="version" select="$version"/>
+								<xsl:with-param name="flagNote" select="$flagNote"/>
+								<xsl:with-param name="checkid" select="$checkid"/>
+								<xsl:with-param name="pagination" select="$pagination"/>
+								<xsl:with-param name="mastersubpara" select="$masterparastyle"/>
+								<xsl:with-param name="imgOptionPara" select="$imgOptionPara"/>
+								<xsl:with-param name="dpiPara" select="$dpiPara"/>
+								<xsl:with-param name="txt" select="$txt"/>
+								<xsl:with-param name="charparahandlerStyle" select="$characterparaStyle"/>
+								<xsl:with-param name="sOperators" select="$sOperators"/>
+								<xsl:with-param name="sMinuses" select="$sMinuses"/>
+								<xsl:with-param name="sNumbers" select="$sNumbers"/>
+								<xsl:with-param name="sZeros" select="$sZeros"/>
 							</xsl:call-template>
 						</p>
 					</xsl:otherwise>
@@ -3288,15 +3509,27 @@
 						</xsl:variable>
 						<!-- NP 2024/06/14 change language handling -->
 						<p>
-							<xsl:if test="not($paragraphLanguage=$documentLanguages/*:lang[1]/@*:val)">
+							<xsl:if test="not($lang=$documentLanguages/*:lang[1]/@*:val)">
 								<xsl:attribute name="xml:lang">
-									<xsl:value-of select="$paragraphLanguage"/>
+									<xsl:value-of select="$lang"/>
 								</xsl:attribute>
 							</xsl:if>
-							<xsl:call-template name="Paracharacterstyle">
-								<xsl:with-param name="characterStyle" select="$characterparaStyle"/>
-								<xsl:with-param name="txt" select="$txt"/>
+							<xsl:call-template name="ParaHandler">
 								<xsl:with-param name="flag" select="'0'"/>
+								<xsl:with-param name="acceptRevisions" select="$acceptRevisions"/>
+								<xsl:with-param name="version" select="$version"/>
+								<xsl:with-param name="flagNote" select="$flagNote"/>
+								<xsl:with-param name="checkid" select="$checkid"/>
+								<xsl:with-param name="pagination" select="$pagination"/>
+								<xsl:with-param name="mastersubpara" select="$masterparastyle"/>
+								<xsl:with-param name="imgOptionPara" select="$imgOptionPara"/>
+								<xsl:with-param name="dpiPara" select="$dpiPara"/>
+								<xsl:with-param name="txt" select="$txt"/>
+								<xsl:with-param name="charparahandlerStyle" select="$characterparaStyle"/>
+								<xsl:with-param name="sOperators" select="$sOperators"/>
+								<xsl:with-param name="sMinuses" select="$sMinuses"/>
+								<xsl:with-param name="sNumbers" select="$sNumbers"/>
+								<xsl:with-param name="sZeros" select="$sZeros"/>
 							</xsl:call-template>
 						</p>
 					</xsl:otherwise>
