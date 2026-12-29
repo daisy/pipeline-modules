@@ -33,12 +33,32 @@
   -->
 
   <!-- Add extra white spaces around elements that are sometimes badly juxtaposed. -->
-  <xsl:template match="dt:abbr|dt:acronym|dt:br|dt:a">
+  <xsl:template match="dt:abbr|dt:acronym|dt:br|dt:a" priority="1">
     <xsl:value-of select="' '"/>
+    <xsl:next-match/>
+    <xsl:value-of select="' '"/>
+  </xsl:template>
+
+  <!-- Expand inside a single sentence to keep its ID for audio synchronization.
+       Leave multiple sentences intact. The title needs word markup because
+       filter-chars.xsl discards letters outside words. -->
+  <xsl:template match="dt:abbr[normalize-space(@title)][not(.//dt:sent)] |
+                       dt:abbr[normalize-space(@title)][count(.//dt:sent) = 1]//dt:sent">
+    <xsl:variable name="title" select="normalize-space(ancestor-or-self::dt:abbr[1]/@title)"/>
     <xsl:copy>
-      <xsl:apply-templates select="@*|node()"/>
+      <xsl:copy-of select="@*"/>
+      <xsl:choose>
+	<xsl:when test="ancestor::dt:w">
+	  <xsl:value-of select="$title"/>
+	</xsl:when>
+	<xsl:otherwise>
+	  <xsl:for-each select="tokenize($title, ' ')">
+	    <xsl:if test="position() gt 1"><xsl:text> </xsl:text></xsl:if>
+	    <dt:w><xsl:value-of select="."/></dt:w>
+	  </xsl:for-each>
+	</xsl:otherwise>
+      </xsl:choose>
     </xsl:copy>
-    <xsl:value-of select="' '"/>
   </xsl:template>
 
   <!-- Those elements can't have <w> in them according to the spec, so we add the <w> here -->
