@@ -27,6 +27,42 @@
     </p:declare-step>
   </x:script>
 
+  <x:scenario label="Pronounce non-empty abbreviation titles as words">
+    <x:call step="pxi:semantic-tr">
+      <x:input port="source">
+	<x:document type="inline">
+	  <dtbook>
+	    <sent><w>The</w><abbr title="number">n°</abbr><w>two</w></sent>
+	    <abbr id="eg" title="  for   example  " xml:lang="en"><w>e</w>.<w>g</w>.</abbr>
+	    <abbr title="Doctor"><sent id="s1"><w>Dr</w>.</sent></abbr>
+	    <abbr title="two sentences"><sent id="s2"><w>A</w>.</sent> <sent id="s3"><w>B</w>.</sent></abbr>
+	    <w><abbr title="Street">St</abbr></w>
+	    <abbr title=" "><w>km</w></abbr>
+	    <abbr><w>cm</w></abbr>
+	    <acronym title="World Health Organization"><w>WHO</w></acronym>
+	  </dtbook>
+	</x:document>
+      </x:input>
+    </x:call>
+    <x:context label="result">
+      <x:document type="port" port="result"/>
+    </x:context>
+    <x:expect label="expanded titles keep sentence boundaries and existing word wrappers" type="compare">
+      <x:document type="inline">
+	<dtbook>
+	  <sent><w>The</w> <abbr title="number"><w>number</w></abbr> <w>two</w></sent>
+	  <abbr id="eg" title="  for   example  " xml:lang="en"><w>for</w> <w>example</w></abbr>
+	  <abbr title="Doctor"><sent id="s1"><w>Doctor</w></sent></abbr>
+	  <abbr title="two sentences"><sent id="s2"><w>A</w>.</sent> <sent id="s3"><w>B</w>.</sent></abbr>
+	  <w><abbr title="Street">Street</abbr></w>
+	  <abbr title=" "><w>km</w></abbr>
+	  <abbr><w>cm</w></abbr>
+	  <acronym title="World Health Organization"><w>WHO</w></acronym>
+	</dtbook>
+      </x:document>
+    </x:expect>
+  </x:scenario>
+
   <x:scenario label="roman numerals outside title">
     <x:call step="pxi:semantic-tr">
       <x:input port="source">
